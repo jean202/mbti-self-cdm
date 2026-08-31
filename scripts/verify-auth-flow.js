@@ -13,6 +13,12 @@ const { SessionService } = require('../dist/modules/session/session.service');
 const {
   TypeProfileLoaderService,
 } = require('../dist/modules/type-profiles/type-profile-loader.service');
+const {
+  PersonalizationEngineService,
+} = require('../dist/modules/type-profiles/personalization-engine.service');
+const {
+  PersonalizationStateService,
+} = require('../dist/modules/behavior-events/personalization-state.service');
 
 async function main() {
   const configService = {
@@ -34,7 +40,17 @@ async function main() {
   );
   const appService = new AppService(prismaService);
   const typeProfileLoaderService = new TypeProfileLoaderService(configService);
-  const homeService = new HomeService(prismaService, typeProfileLoaderService);
+  const personalizationEngine = new PersonalizationEngineService();
+  const personalizationStateService = new PersonalizationStateService(
+    prismaService,
+    personalizationEngine,
+  );
+  const homeService = new HomeService(
+    prismaService,
+    typeProfileLoaderService,
+    personalizationEngine,
+    personalizationStateService,
+  );
 
   try {
     const login = await authService.socialLogin({

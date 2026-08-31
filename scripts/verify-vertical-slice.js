@@ -4,6 +4,12 @@ const { PrismaService } = require('../dist/infra/prisma/prisma.service');
 const {
   TypeProfileLoaderService,
 } = require('../dist/modules/type-profiles/type-profile-loader.service');
+const {
+  PersonalizationEngineService,
+} = require('../dist/modules/type-profiles/personalization-engine.service');
+const {
+  PersonalizationStateService,
+} = require('../dist/modules/behavior-events/personalization-state.service');
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const TASK_ONE_ID = '11111111-1111-4111-8111-111111111115';
@@ -16,7 +22,17 @@ async function main() {
     },
   });
   const appService = new AppService(prismaService);
-  const homeService = new HomeService(prismaService, typeProfileLoaderService);
+  const personalizationEngine = new PersonalizationEngineService();
+  const personalizationStateService = new PersonalizationStateService(
+    prismaService,
+    personalizationEngine,
+  );
+  const homeService = new HomeService(
+    prismaService,
+    typeProfileLoaderService,
+    personalizationEngine,
+    personalizationStateService,
+  );
 
   try {
     const bootstrap = await appService.getBootstrap(USER_ID);
