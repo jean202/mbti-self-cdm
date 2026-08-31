@@ -1,6 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
 
 import { PlanService } from './plan.service';
+import { PersonalizationEngineService } from '../type-profiles/personalization-engine.service';
+
+const engine = new PersonalizationEngineService();
 
 const DEMO_USER = {
   id: 'user-1',
@@ -69,6 +72,9 @@ function createMockPrisma(overrides: Record<string, any> = {}) {
     calendarEvent: {
       findMany: jest.fn().mockResolvedValue([]),
     },
+    moodEnergyCheck: {
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
     $transaction: jest.fn().mockResolvedValue([]),
     ...overrides,
   } as any;
@@ -86,6 +92,7 @@ describe('PlanService', () => {
       const service = new PlanService(
         createMockPrisma(),
         createMockProfileLoader(),
+        engine,
       );
 
       const result = await service.getToday('user-1', '2026-04-09');
@@ -108,7 +115,7 @@ describe('PlanService', () => {
       const prisma = createMockPrisma({
         user: { findUnique: jest.fn().mockResolvedValue(userNoMbti) },
       });
-      const service = new PlanService(prisma, createMockProfileLoader());
+      const service = new PlanService(prisma, createMockProfileLoader(), engine);
 
       const result = await service.getToday('user-1', '2026-04-09');
 
@@ -120,7 +127,7 @@ describe('PlanService', () => {
       const prisma = createMockPrisma({
         user: { findUnique: jest.fn().mockResolvedValue(null) },
       });
-      const service = new PlanService(prisma, createMockProfileLoader());
+      const service = new PlanService(prisma, createMockProfileLoader(), engine);
 
       await expect(
         service.getToday('nonexistent', '2026-04-09'),
@@ -133,6 +140,7 @@ describe('PlanService', () => {
       const service = new PlanService(
         createMockPrisma(),
         createMockProfileLoader(),
+        engine,
       );
 
       const result = await service.getWeek('user-1', {
@@ -153,6 +161,7 @@ describe('PlanService', () => {
       const service = new PlanService(
         createMockPrisma(),
         createMockProfileLoader(),
+        engine,
       );
 
       const result = await service.getBacklog('user-1', {});
@@ -166,7 +175,7 @@ describe('PlanService', () => {
   describe('reorderTasks', () => {
     it('should update sort order for tasks', async () => {
       const prisma = createMockPrisma();
-      const service = new PlanService(prisma, createMockProfileLoader());
+      const service = new PlanService(prisma, createMockProfileLoader(), engine);
 
       const result = await service.reorderTasks('user-1', {
         local_date: '2026-04-09',
@@ -186,7 +195,7 @@ describe('PlanService', () => {
           update: jest.fn(),
         },
       });
-      const service = new PlanService(prisma, createMockProfileLoader());
+      const service = new PlanService(prisma, createMockProfileLoader(), engine);
 
       await expect(
         service.reorderTasks('user-1', {

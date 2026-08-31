@@ -1,6 +1,9 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 
 import { ReflectService } from './reflect.service';
+import { PersonalizationEngineService } from '../type-profiles/personalization-engine.service';
+
+const engine = new PersonalizationEngineService();
 
 const DEMO_USER = {
   id: 'user-1',
@@ -78,6 +81,7 @@ describe('ReflectService', () => {
       const service = new ReflectService(
         createMockPrisma(),
         createMockProfileLoader(),
+        engine,
       );
 
       const result = await service.getDaily('user-1', '2026-04-09');
@@ -95,7 +99,7 @@ describe('ReflectService', () => {
       const prisma = createMockPrisma({
         user: { findUnique: jest.fn().mockResolvedValue(userNoMbti) },
       });
-      const service = new ReflectService(prisma, createMockProfileLoader());
+      const service = new ReflectService(prisma, createMockProfileLoader(), engine);
 
       const result = await service.getDaily('user-1', '2026-04-09');
 
@@ -107,7 +111,7 @@ describe('ReflectService', () => {
       const prisma = createMockPrisma({
         user: { findUnique: jest.fn().mockResolvedValue(null) },
       });
-      const service = new ReflectService(prisma, createMockProfileLoader());
+      const service = new ReflectService(prisma, createMockProfileLoader(), engine);
 
       await expect(
         service.getDaily('nonexistent', '2026-04-09'),
@@ -118,7 +122,7 @@ describe('ReflectService', () => {
   describe('createMoodEnergyCheck', () => {
     it('should create a mood-energy check', async () => {
       const prisma = createMockPrisma();
-      const service = new ReflectService(prisma, createMockProfileLoader());
+      const service = new ReflectService(prisma, createMockProfileLoader(), engine);
 
       const result = await service.createMoodEnergyCheck('user-1', {
         local_date: '2026-04-09',
@@ -137,7 +141,7 @@ describe('ReflectService', () => {
       prisma.moodEnergyCheck.findUnique = jest
         .fn()
         .mockResolvedValue({ id: 'existing' });
-      const service = new ReflectService(prisma, createMockProfileLoader());
+      const service = new ReflectService(prisma, createMockProfileLoader(), engine);
 
       await expect(
         service.createMoodEnergyCheck('user-1', {
@@ -153,7 +157,7 @@ describe('ReflectService', () => {
   describe('upsertReflection', () => {
     it('should upsert a reflection', async () => {
       const prisma = createMockPrisma();
-      const service = new ReflectService(prisma, createMockProfileLoader());
+      const service = new ReflectService(prisma, createMockProfileLoader(), engine);
 
       const result = await service.upsertReflection('user-1', '2026-04-09', {
         completed_summary: '오늘 2건 완료',
@@ -168,7 +172,7 @@ describe('ReflectService', () => {
     it('should throw when linked today_focus not found', async () => {
       const prisma = createMockPrisma();
       prisma.todayFocus.findFirst = jest.fn().mockResolvedValue(null);
-      const service = new ReflectService(prisma, createMockProfileLoader());
+      const service = new ReflectService(prisma, createMockProfileLoader(), engine);
 
       await expect(
         service.upsertReflection('user-1', '2026-04-09', {

@@ -13,6 +13,7 @@ import {
   resolveRequestedLocalDate,
 } from '../../common/utils/local-date.util';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PersonalizationEngineService } from '../type-profiles/personalization-engine.service';
 import { TypeProfileLoaderService } from '../type-profiles/type-profile-loader.service';
 import { PlanBacklogQueryDto } from './dto/plan-backlog-query.dto';
 import { PlanWeekQueryDto } from './dto/plan-week-query.dto';
@@ -52,6 +53,7 @@ export class PlanService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly typeProfileLoaderService: TypeProfileLoaderService,
+    private readonly personalizationEngine: PersonalizationEngineService,
   ) {}
 
   async getToday(userId: string, requestedLocalDate?: string) {
@@ -63,35 +65,54 @@ export class PlanService {
     );
     const localDateValue = parseLocalDate(localDate);
 
-    const [todayFocus, tasks, personalization] = await Promise.all([
-      this.prismaService.todayFocus.findFirst({
-        where: {
-          userId,
-          localDate: localDateValue,
-          status: TodayFocusStatus.ACTIVE,
-        },
-        select: {
-          id: true,
-          localDate: true,
-          title: true,
-          note: true,
-          status: true,
-        },
-      }),
-      this.prismaService.task.findMany({
-        where: {
-          userId,
-          localDueDate: localDateValue,
-          status: { not: TaskStatus.ARCHIVED },
-        },
-        orderBy: [
-          { sortOrder: 'asc' },
-          { dueAt: 'asc' },
-          { updatedAt: 'desc' },
-        ],
-      }),
-      this.loadPlanPersonalization(user, 'today'),
-    ]);
+    const [todayFocus, tasks, personalization, morningCheck] =
+      await Promise.all([
+        this.prismaService.todayFocus.findFirst({
+          where: {
+            userId,
+            localDate: localDateValue,
+            status: TodayFocusStatus.ACTIVE,
+          },
+          select: {
+            id: true,
+            localDate: true,
+            title: true,
+            note: true,
+            status: true,
+            linkedTaskId: true,
+          },
+        }),
+        this.prismaService.task.findMany({
+          where: {
+            userId,
+            localDueDate: localDateValue,
+            status: { not: TaskStatus.ARCHIVED },
+          },
+          orderBy: [
+            { sortOrder: 'asc' },
+            { dueAt: 'asc' },
+            { updatedAt: 'desc' },
+          ],
+        }),
+        this.loadPlanPersonalization(user, 'today'),
+        this.prismaService.moodEnergyCheck.findFirst({
+          where: {
+            userId,
+            localDate: localDateValue,
+            context: 'MORNING',
+          },
+          select: { energyScore: true },
+        }),
+      ]);
+
+    const orderedTasks = this.personalizationEngine.orderTasksByProfile(
+      tasks,
+      personalization.planning_style?.default_sort,
+      {
+        focusLinkedTaskId: todayFocus?.linkedTaskId ?? null,
+        userEnergyScore: morningCheck?.energyScore ?? null,
+      },
+    );
 
     return {
       local_date: localDate,
@@ -105,7 +126,7 @@ export class PlanService {
             status: todayFocus.status,
           }
         : null,
-      tasks: tasks.map((t) => ({
+      tasks: orderedTasks.map((t) => ({
         id: t.id,
         title: t.title,
         note: t.note,

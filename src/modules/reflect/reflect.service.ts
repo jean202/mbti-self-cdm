@@ -16,6 +16,7 @@ import {
   resolveRequestedLocalDate,
 } from '../../common/utils/local-date.util';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PersonalizationEngineService } from '../type-profiles/personalization-engine.service';
 import { TypeProfileLoaderService } from '../type-profiles/type-profile-loader.service';
 import { CreateMoodEnergyCheckDto } from './dto/create-mood-energy-check.dto';
 import { UpsertReflectionDto } from './dto/upsert-reflection.dto';
@@ -25,13 +26,24 @@ interface TypeProfileCopyLocale {
   recovery?: {
     card_title?: string;
     card_body?: string;
+    step_labels?: Record<string, string>;
   };
 }
 
 interface TypeProfileDocument {
   copy?: Record<string, TypeProfileCopyLocale>;
+  review_prompts?: Array<{
+    key?: string;
+    intent?: string;
+    surface?: string;
+  }>;
   recovery_protocol?: {
     default_duration_minutes?: number;
+    steps?: Array<{
+      order?: number;
+      action_key?: string;
+      duration_minutes?: number;
+    }>;
   };
 }
 
@@ -40,6 +52,7 @@ export class ReflectService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly typeProfileLoaderService: TypeProfileLoaderService,
+    private readonly personalizationEngine: PersonalizationEngineService,
   ) {}
 
   async getDaily(userId: string, requestedLocalDate?: string) {
@@ -123,12 +136,27 @@ export class ReflectService {
     ).length;
     const incompleteCount = tasks.length - completedCount;
 
+    const daySignals = {
+      completedCount,
+      incompleteCount,
+      moodScore: moodEnergyCheck?.moodScore ?? null,
+      energyScore: moodEnergyCheck?.energyScore ?? null,
+    };
+
     // Load type-profile for reflection prompts and mindfulness recommendation
     let reflectionPrompts: Array<{ key: string; label: string }> = [];
     let mindfulnessRecommendation: {
       title: string;
       body: string;
       duration_minutes: number | null;
+      recommended: boolean;
+      trigger: string | null;
+      steps: Array<{
+        order: number;
+        action_key: string;
+        label: string | null;
+        duration_minutes: number | null;
+      }>;
     } | null = null;
 
     if (user.mbtiProfile) {
@@ -140,19 +168,41 @@ export class ReflectService {
       if (profile) {
         const locale = user.locale ?? 'ko-KR';
         const copy = profile.copy?.[locale] ?? profile.copy?.['ko-KR'];
+        const labels = copy?.review_prompt_labels;
 
-        if (copy?.review_prompt_labels) {
-          reflectionPrompts = Object.entries(copy.review_prompt_labels).map(
-            ([key, label]) => ({ key, label }),
-          );
+        if (labels) {
+          // Rank prompts by how the day actually went; the profile's
+          // review_prompts carry the per-type key order and intents.
+          const promptDefs =
+            profile.review_prompts && profile.review_prompts.length > 0
+              ? profile.review_prompts.filter(
+                  (prompt) => prompt.key && labels[prompt.key],
+                )
+              : Object.keys(labels).map((key) => ({ key }));
+
+          reflectionPrompts = this.personalizationEngine
+            .rankReviewPrompts(promptDefs, daySignals, localDate)
+            .map((prompt) => ({
+              key: prompt.key!,
+              label: labels[prompt.key!],
+            }));
         }
 
         if (copy?.recovery) {
+          const trigger =
+            this.personalizationEngine.buildRecoveryTrigger(daySignals);
+
           mindfulnessRecommendation = {
             title: copy.recovery.card_title ?? '',
             body: copy.recovery.card_body ?? '',
             duration_minutes:
               profile.recovery_protocol?.default_duration_minutes ?? null,
+            recommended: trigger !== null,
+            trigger,
+            steps: this.personalizationEngine.buildRecoverySteps(
+              profile.recovery_protocol?.steps,
+              copy.recovery.step_labels,
+            ),
           };
         }
       }

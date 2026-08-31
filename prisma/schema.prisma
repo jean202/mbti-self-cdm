@@ -103,6 +103,13 @@ enum GoalStatus {
   ARCHIVED
 }
 
+enum BehaviorEventType {
+  NOTIFICATION_RESPONSE
+  TASK_TRANSITION
+  CARD_TAP
+  SESSION_START
+}
+
 model User {
   id                    String               @id @default(uuid()) @db.Uuid
   displayName           String?              @map("display_name") @db.VarChar(100)
@@ -125,7 +132,10 @@ model User {
   calendarConnections   CalendarConnection[]
   calendarEvents        CalendarEvent[]
   moodEnergyChecks      MoodEnergyCheck[]
+  deviceTokens          DeviceToken[]
   reflections           Reflection[]
+  behaviorEvents        BehaviorEvent[]
+  personalizationState  PersonalizationState?
 
   @@index([onboardingStatus], map: "idx_users_onboarding_status")
   @@map("users")
@@ -401,4 +411,41 @@ model Reflection {
 
   @@unique([userId, localDate], map: "reflections_user_id_local_date_key")
   @@map("reflections")
+}
+
+model DeviceToken {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  token      String   @unique @db.VarChar(512)
+  platform   String   @db.VarChar(20)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+model BehaviorEvent {
+  id          String            @id @db.Uuid
+  userId      String            @map("user_id") @db.Uuid
+  eventType   BehaviorEventType @map("event_type")
+  payloadJson Json?             @map("payload_json")
+  occurredAt  DateTime          @map("occurred_at") @db.Timestamptz(6)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, occurredAt])
+  @@map("behavior_events")
+}
+
+model PersonalizationState {
+  userId            String   @id @map("user_id") @db.Uuid
+  reminderIntensity String   @map("reminder_intensity") @db.VarChar(16)
+  cardOrderJson     Json?    @map("card_order_json")
+  taskGranularity   String?  @map("task_granularity") @db.VarChar(16)
+  recomputedAt      DateTime @map("recomputed_at") @db.Timestamptz(6)
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("personalization_states")
 }

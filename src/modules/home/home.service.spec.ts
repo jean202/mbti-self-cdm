@@ -1,6 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
 
 import { HomeService } from './home.service';
+import { PersonalizationEngineService } from '../type-profiles/personalization-engine.service';
+
+const engine = new PersonalizationEngineService();
 
 const DEMO_USER = {
   id: 'user-1',
@@ -79,6 +82,9 @@ function createMockPrisma(userOverride?: unknown) {
     calendarEvent: {
       findMany: jest.fn().mockResolvedValue([DEMO_EVENT]),
     },
+    moodEnergyCheck: {
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
   } as any;
 }
 
@@ -88,12 +94,18 @@ function createMockProfileLoader(profile: unknown = DEMO_PROFILE) {
   } as any;
 }
 
+function createMockPersonalizationState() {
+  return { getAdjustments: jest.fn().mockResolvedValue(null) } as never;
+}
+
 describe('HomeService', () => {
   describe('getHome', () => {
     it('should return personalized home payload', async () => {
       const service = new HomeService(
         createMockPrisma(),
         createMockProfileLoader(),
+        engine,
+        createMockPersonalizationState(),
       );
 
       const result = await service.getHome('user-1', '2026-04-09');
@@ -108,7 +120,8 @@ describe('HomeService', () => {
       expect(result.personalized_prompt).not.toBeNull();
       expect(result.personalized_prompt!.body).toContain('한 가지 흐름');
       expect(result.trajectory_gap_card).toBeNull();
-      expect(result.recovery_card).not.toBeNull();
+      expect(result.home_context).toBe('NORMAL');
+      expect(result.recovery_card).toBeNull();
       expect(result.engagement_nudge).toBeNull();
       expect(result.inactivity_reminder).toMatchObject({
         type_code: 'INFJ',
@@ -118,6 +131,67 @@ describe('HomeService', () => {
       });
       expect(result.home_mode).not.toBeNull();
       expect(result.home_mode!.mode_key).toBe('guided_focus');
+    });
+
+    it('should surface the recovery card with a matched signal when overloaded', async () => {
+      const prisma = createMockPrisma();
+      prisma.task.findMany = jest.fn().mockResolvedValue(
+        Array.from({ length: 4 }, (_, index) => ({
+          ...DEMO_TASK,
+          id: `task-${index + 1}`,
+        })),
+      );
+      const service = new HomeService(
+        prisma,
+        createMockProfileLoader({
+          ...DEMO_PROFILE,
+          copy: {
+            'ko-KR': {
+              ...DEMO_PROFILE.copy['ko-KR'],
+              home: {
+                opening_prompt: '오늘은 한 가지 흐름만 잡아도 충분합니다.',
+                overload_prompt: '지금은 줄이는 것이 우선입니다.',
+              },
+            },
+          },
+          stress_signals: [
+            { key: 'reflect_first', ui_escalation: 'raise_reflection_prompt' },
+            { key: 'fragmented_commitments', ui_escalation: 'show_recovery_card' },
+          ],
+        }),
+        engine,
+        createMockPersonalizationState(),
+      );
+
+      const result = await service.getHome('user-1', '2026-04-09');
+
+      expect(result.home_context).toBe('OVERLOADED');
+      expect(result.personalized_prompt!.body).toBe(
+        '지금은 줄이는 것이 우선입니다.',
+      );
+      expect(result.recovery_card).toMatchObject({
+        stress_signal_key: 'fragmented_commitments',
+      });
+    });
+
+    it('should surface the recovery card after a low morning energy check', async () => {
+      const prisma = createMockPrisma();
+      prisma.moodEnergyCheck.findFirst = jest
+        .fn()
+        .mockResolvedValue({ moodScore: 3, energyScore: 1 });
+      const service = new HomeService(
+        prisma,
+        createMockProfileLoader(),
+        engine,
+        createMockPersonalizationState(),
+      );
+
+      const result = await service.getHome('user-1', '2026-04-09');
+
+      expect(result.home_context).toBe('LOW_ENERGY');
+      expect(result.recovery_card).toMatchObject({
+        stress_signal_key: 'fragmented_commitments',
+      });
     });
 
     it('should return a soft ESTJ nudge after a long inactive gap', async () => {
@@ -152,6 +226,8 @@ describe('HomeService', () => {
             cadence_bias: 'steady',
           },
         }),
+        engine,
+        createMockPersonalizationState(),
       );
 
       const result = await service.getHome('user-1', '2026-04-09');
@@ -186,6 +262,8 @@ describe('HomeService', () => {
             cadence_bias: 'adaptive',
           },
         }),
+        engine,
+        createMockPersonalizationState(),
       );
 
       const result = await service.getHome('user-1', '2026-04-09');
@@ -227,6 +305,8 @@ describe('HomeService', () => {
             intensity_floor: 'low',
           },
         }),
+        engine,
+        createMockPersonalizationState(),
       );
 
       const result = await service.getHome('user-1', '2026-04-09');
@@ -244,6 +324,8 @@ describe('HomeService', () => {
       const service = new HomeService(
         createMockPrisma(userWithoutMbti),
         createMockProfileLoader(),
+        engine,
+        createMockPersonalizationState(),
       );
 
       const result = await service.getHome('user-1', '2026-04-09');
@@ -260,6 +342,8 @@ describe('HomeService', () => {
       const service = new HomeService(
         createMockPrisma(userNoCalendar),
         createMockProfileLoader(),
+        engine,
+        createMockPersonalizationState(),
       );
 
       const result = await service.getHome('user-1', '2026-04-09');
@@ -271,11 +355,40 @@ describe('HomeService', () => {
     it('should throw NotFoundException for missing user', async () => {
       const prisma = createMockPrisma();
       prisma.user.findUnique = jest.fn().mockResolvedValue(null);
-      const service = new HomeService(prisma, createMockProfileLoader());
+      const service = new HomeService(
+        prisma,
+        createMockProfileLoader(),
+        engine,
+        createMockPersonalizationState(),
+      );
 
       await expect(
         service.getHome('nonexistent', '2026-04-09'),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('applies adjusted card order and exposes personalization_state', async () => {
+      const personalization = {
+        getAdjustments: jest.fn().mockResolvedValue({
+          reminderIntensity: 'medium',
+          cardOrder: ['today_focus', 'recovery_card', 'priority_tasks', 'personalized_prompt', 'calendar_summary'],
+          taskGranularity: 'small',
+        }),
+      } as never;
+      const service = new HomeService(createMockPrisma(), createMockProfileLoader(), engine, personalization);
+
+      const result = await service.getHome('user-1', '2026-04-09');
+
+      expect(result.home_mode?.card_priority[1]).toBe('recovery_card');
+      expect(result.personalization_state).toEqual({ reminder_intensity: 'medium', task_granularity: 'small' });
+    });
+
+    it('keeps profile card order when adjustments are unavailable', async () => {
+      const service = new HomeService(createMockPrisma(), createMockProfileLoader(), engine, createMockPersonalizationState());
+
+      const result = await service.getHome('user-1', '2026-04-09');
+
+      expect(result.personalization_state).toBeNull();
     });
   });
 
@@ -284,6 +397,8 @@ describe('HomeService', () => {
       const service = new HomeService(
         createMockPrisma(),
         createMockProfileLoader(),
+        engine,
+        createMockPersonalizationState(),
       );
 
       const result = await service.upsertTodayFocus('user-1', {
@@ -298,7 +413,12 @@ describe('HomeService', () => {
     it('should throw when linked task not found', async () => {
       const prisma = createMockPrisma();
       prisma.task.findFirst = jest.fn().mockResolvedValue(null);
-      const service = new HomeService(prisma, createMockProfileLoader());
+      const service = new HomeService(
+        prisma,
+        createMockProfileLoader(),
+        engine,
+        createMockPersonalizationState(),
+      );
 
       await expect(
         service.upsertTodayFocus('user-1', {

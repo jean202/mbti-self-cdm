@@ -12,7 +12,13 @@ import {
   parseLocalDate,
   resolveRequestedLocalDate,
 } from '../../common/utils/local-date.util';
+import { PersonalizationStateService } from '../behavior-events/personalization-state.service';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import {
+  HomeContext,
+  MicroAdjustmentBounds,
+  PersonalizationEngineService,
+} from '../type-profiles/personalization-engine.service';
 import { TypeProfileLoaderService } from '../type-profiles/type-profile-loader.service';
 import { UpsertTodayFocusDto } from './dto/upsert-today-focus.dto';
 
@@ -34,6 +40,9 @@ interface TypeProfileCopyLocale {
 
 interface TypeProfileDocument {
   copy?: Record<string, TypeProfileCopyLocale>;
+  cognitive_stack?: {
+    dominant?: string;
+  };
   home_mode?: {
     mode_key?: string;
     default_interaction?: string;
@@ -41,8 +50,13 @@ interface TypeProfileDocument {
     empty_state_route?: string;
     overload_card_priority?: string;
   };
+  planning_style?: {
+    default_sort?: string[];
+  };
   stress_signals?: Array<{
     key?: string;
+    trigger_hint?: string;
+    ui_escalation?: string;
   }>;
   reminder_tone?: {
     tone_key?: string;
@@ -50,6 +64,7 @@ interface TypeProfileDocument {
     intensity_ceiling?: string;
     cadence_bias?: string;
   };
+  micro_adjustment_bounds?: MicroAdjustmentBounds;
 }
 
 @Injectable()
@@ -57,6 +72,8 @@ export class HomeService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly typeProfileLoaderService: TypeProfileLoaderService,
+    private readonly personalizationEngine: PersonalizationEngineService,
+    private readonly personalizationStateService: PersonalizationStateService,
   ) {}
 
   async getHome(userId: string, requestedLocalDate?: string) {
@@ -72,6 +89,7 @@ export class HomeService {
           select: {
             typeCode: true,
             profileVersion: true,
+            confidenceScore: true,
           },
         },
         calendarConnections: {
@@ -109,7 +127,7 @@ export class HomeService {
     const connectionIds = user.calendarConnections.map((connection) => connection.id);
     const primaryCalendarConnection = user.calendarConnections[0];
 
-    const [todayFocus, topTasks, calendarItems, profilePresentation] =
+    const [todayFocus, candidateTasks, calendarItems, morningCheck] =
       await Promise.all([
         this.prismaService.todayFocus.findUnique({
           where: {
@@ -135,12 +153,16 @@ export class HomeService {
             { dueAt: 'asc' },
             { updatedAt: 'desc' },
           ],
-          take: 3,
+          take: 10,
           select: {
             id: true,
             title: true,
             status: true,
             dueAt: true,
+            localDueDate: true,
+            createdAt: true,
+            energyEstimate: true,
+            sortOrder: true,
           },
         }),
         connectionIds.length === 0
@@ -170,29 +192,85 @@ export class HomeService {
                 endsAt: true,
               },
             }),
-        user.mbtiProfile
-          ? this.buildProfilePresentation(
-              user.locale,
-              user.mbtiProfile.typeCode,
-              user.mbtiProfile.profileVersion,
-            )
-          : Promise.resolve({
-              personalizedPrompt: null,
-              recoveryCard: null,
-              homeMode: null,
-              engagementNudge: null,
-              inactivityReminder: null,
-            }),
+        this.prismaService.moodEnergyCheck.findFirst({
+          where: {
+            userId,
+            localDate: localDateValue,
+            context: 'MORNING',
+          },
+          select: {
+            moodScore: true,
+            energyScore: true,
+          },
+        }),
       ]);
-    const engagementNudge = this.selectEngagementNudge({
-      profilePresentation,
-      typeCode: user.mbtiProfile?.typeCode ?? null,
-      previousLastActiveAt: user.lastActiveAt,
-      now,
+
+    const profile = user.mbtiProfile
+      ? ((await this.typeProfileLoaderService.getProfile(
+          user.mbtiProfile.typeCode,
+          user.mbtiProfile.profileVersion ?? undefined,
+        )) as TypeProfileDocument)
+      : null;
+
+    const adjustments = profile
+      ? await this.personalizationStateService.getAdjustments(
+          userId,
+          profile,
+          user.mbtiProfile?.confidenceScore
+            ? Number(user.mbtiProfile.confidenceScore)
+            : null,
+        )
+      : null;
+
+    const homeContext = this.personalizationEngine.resolveHomeContext({
       hasTodayFocus: Boolean(todayFocus),
-      topTaskCount: topTasks.length,
-      hasCalendarConnection: connectionIds.length > 0,
+      taskCount: candidateTasks.length,
+      calendarEventCount: calendarItems.length,
+      moodScore: morningCheck?.moodScore ?? null,
+      energyScore: morningCheck?.energyScore ?? null,
     });
+
+    const topTasks = this.personalizationEngine
+      .orderTasksByProfile(candidateTasks, profile?.planning_style?.default_sort, {
+        focusLinkedTaskId: todayFocus?.linkedTaskId ?? null,
+        userEnergyScore: morningCheck?.energyScore ?? null,
+      })
+      .slice(0, 3);
+
+    const profilePresentation =
+      profile && user.mbtiProfile
+        ? this.buildProfilePresentation(
+            user.locale,
+            user.mbtiProfile.typeCode,
+            profile,
+            homeContext,
+          )
+        : {
+            personalizedPrompt: null,
+            recoveryCard: null,
+            homeMode: null,
+            engagementNudge: null,
+            inactivityReminder: null,
+          };
+
+    if (adjustments?.cardOrder && profilePresentation.homeMode) {
+      profilePresentation.homeMode.card_priority = adjustments.cardOrder;
+    }
+
+    const suppressExtraPrompts = this.personalizationEngine
+      .shouldSuppressExtraPrompts(profile?.stress_signals, homeContext);
+    const engagementNudge = suppressExtraPrompts
+      ? null
+      : this.selectEngagementNudge({
+          profilePresentation,
+          typeCode: user.mbtiProfile?.typeCode ?? null,
+          dominantFunction: profile?.cognitive_stack?.dominant ?? null,
+          previousLastActiveAt: user.lastActiveAt,
+          now,
+          hasTodayFocus: Boolean(todayFocus),
+          topTaskCount: topTasks.length,
+          hasCalendarConnection: connectionIds.length > 0,
+        });
 
     await this.prismaService.user.update({
       where: { id: userId },
@@ -230,11 +308,18 @@ export class HomeService {
         })),
       },
       trajectory_gap_card: null,
+      home_context: homeContext,
       personalized_prompt: profilePresentation.personalizedPrompt,
       recovery_card: profilePresentation.recoveryCard,
       engagement_nudge: engagementNudge,
       inactivity_reminder: profilePresentation.inactivityReminder,
       home_mode: profilePresentation.homeMode,
+      personalization_state: adjustments
+        ? {
+            reminder_intensity: adjustments.reminderIntensity,
+            task_granularity: adjustments.taskGranularity,
+          }
+        : null,
     };
   }
 
@@ -290,11 +375,12 @@ export class HomeService {
     };
   }
 
-  private async buildProfilePresentation(
+  private buildProfilePresentation(
     locale: string,
     typeCode: string,
-    profileVersion: string | null,
-  ): Promise<{
+    profile: TypeProfileDocument,
+    homeContext: HomeContext,
+  ): {
     personalizedPrompt: {
       title: string;
       body: string;
@@ -329,31 +415,37 @@ export class HomeService {
       body: string;
       action_label: string;
     } | null;
-  }> {
-    const profile = (await this.typeProfileLoaderService.getProfile(
-      typeCode,
-      profileVersion ?? undefined,
-    )) as TypeProfileDocument;
+  } {
     const copy = this.pickLocaleCopy(profile.copy, locale);
-    const openingPrompt = copy?.home?.opening_prompt;
+    const promptVariant =
+      this.personalizationEngine.selectHomePromptVariant(homeContext);
+    const promptBody =
+      promptVariant === 'empty_state'
+        ? copy?.home?.empty_state_prompt ?? copy?.home?.opening_prompt
+        : promptVariant === 'overload'
+          ? copy?.home?.overload_prompt ?? copy?.home?.opening_prompt
+          : copy?.home?.opening_prompt;
     const recoveryTitle = copy?.recovery?.card_title;
     const recoveryBody = copy?.recovery?.card_body;
-    const stressSignalKey = profile.stress_signals?.[0]?.key ?? null;
+    const matchedStressSignal = this.personalizationEngine.pickStressSignal(
+      profile.stress_signals,
+      homeContext,
+    );
     const reminderTone = profile.reminder_tone;
 
     const hm = profile.home_mode;
 
     return {
-      personalizedPrompt: openingPrompt
+      personalizedPrompt: promptBody
         ? {
             title: copy?.type_title ?? typeCode,
-            body: openingPrompt,
+            body: promptBody,
           }
         : null,
       recoveryCard:
-        recoveryTitle && recoveryBody
+        matchedStressSignal && recoveryTitle && recoveryBody
           ? {
-              stress_signal_key: stressSignalKey,
+              stress_signal_key: matchedStressSignal.key ?? null,
               title: recoveryTitle,
               body: recoveryBody,
             }
@@ -438,10 +530,9 @@ export class HomeService {
   }
 
   private selectEngagementNudge(input: {
-    profilePresentation: Awaited<
-      ReturnType<HomeService['buildProfilePresentation']>
-    >;
+    profilePresentation: ReturnType<HomeService['buildProfilePresentation']>;
     typeCode: string | null;
+    dominantFunction: string | null;
     previousLastActiveAt: Date | null;
     now: Date;
     hasTodayFocus: boolean;
@@ -451,6 +542,7 @@ export class HomeService {
     const {
       profilePresentation,
       typeCode,
+      dominantFunction,
       previousLastActiveAt,
       now,
       hasTodayFocus,
@@ -482,6 +574,7 @@ export class HomeService {
       : 'EMPTY_SETUP';
     const typeNudge = this.typeSpecificNudge(
       typeCode,
+      dominantFunction,
       state,
       nudgeSource.empty_state_prompt,
       nudgeSource.reminder_samples,
@@ -507,6 +600,7 @@ export class HomeService {
 
   private typeSpecificNudge(
     typeCode: string,
+    dominantFunction: string | null,
     state: 'EMPTY_SETUP' | 'RETURNING_AFTER_BREAK',
     emptyStatePrompt: string | null,
     reminderSamples: string[],
@@ -539,6 +633,16 @@ export class HomeService {
           body:
             '감정 판단은 빼고 현재 병목 하나와 다음 행동 하나만 정리하세요. 계획은 그다음에 다시 세우면 됩니다.',
           actionLabel: '병목 하나 정리하기',
+          suggestedEntry: 'quick_capture',
+        };
+      }
+
+      const dominantReturningNudge = this.personalizationEngine
+        .buildDominantNudge(dominantFunction, state);
+
+      if (dominantReturningNudge) {
+        return {
+          ...dominantReturningNudge,
           suggestedEntry: 'quick_capture',
         };
       }
@@ -580,6 +684,18 @@ export class HomeService {
         title: '빈 상태입니다',
         body: '목표 하나, 제약 하나, 다음 행동 하나만 입력하세요.',
         actionLabel: '다음 행동 입력',
+        suggestedEntry: 'quick_capture',
+      };
+    }
+
+    const dominantEmptyNudge = this.personalizationEngine.buildDominantNudge(
+      dominantFunction,
+      state,
+    );
+
+    if (dominantEmptyNudge) {
+      return {
+        ...dominantEmptyNudge,
         suggestedEntry: 'quick_capture',
       };
     }

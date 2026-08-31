@@ -119,6 +119,30 @@ describe('CaptureService', () => {
       });
     });
 
+    it('should ask for clarification when input is too vague', async () => {
+      const profile = {
+        task_capture_style: { default_target_bias: 'IDEA' },
+        copy: {},
+      };
+      const service = new CaptureService(
+        createMockPrisma(INFJ_USER),
+        createMockProfileLoader(profile),
+      );
+
+      const result = await service.analyze('user-1', {
+        input_text: '흠',
+      });
+
+      expect(result.suggested_target).toBe('IDEA');
+      expect(result.reason).toBe('needs_clarification');
+      expect(result.normalized_title).toBe('흠');
+      expect(result.capture_hints?.clarification_prompts).toEqual([
+        '아이디어로 남길까요?',
+        '어떤 생각을 이어가고 싶나요?',
+        '언제 다시 보면 좋을까요?',
+      ]);
+    });
+
     it('should throw NotFoundException when user does not exist', async () => {
       const service = new CaptureService(
         createMockPrisma(null),

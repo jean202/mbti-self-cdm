@@ -14,6 +14,9 @@ interface AnalyzeResult {
     placeholder: string | null;
     task_hint: string | null;
     idea_hint: string | null;
+    clarification_title?: string | null;
+    clarification_body?: string | null;
+    clarification_prompts?: string[];
   } | null;
 }
 
@@ -54,6 +57,35 @@ const IDEA_SIGNALS = [
   'idea', 'think', 'explore', 'research', 'brainstorm', 'maybe',
   'someday', 'wonder', 'what if', 'could', 'might', 'consider', 'memo',
 ];
+
+const VAGUE_FILLERS = [
+  '흠',
+  '음',
+  '음음',
+  '어',
+  '아',
+  '글쎄',
+  '몰라',
+  '생각중',
+  '생각 중',
+  'hmm',
+  'um',
+  'uh',
+  'idk',
+];
+
+const CLARIFICATION_PROMPTS_BY_BIAS: Record<SuggestedTarget, string[]> = {
+  TASK: [
+    '할 일로 만들까요?',
+    '언제까지 처리하면 좋을까요?',
+    '지금 걸리는 일이 무엇인가요?',
+  ],
+  IDEA: [
+    '아이디어로 남길까요?',
+    '어떤 생각을 이어가고 싶나요?',
+    '언제 다시 보면 좋을까요?',
+  ],
+};
 
 @Injectable()
 export class CaptureService {
@@ -121,6 +153,15 @@ export class CaptureService {
     const hasDate = input.local_date !== undefined;
     const adjustedTaskScore = taskScore + (hasDate ? 2 : 0);
 
+    if (this.needsClarification(text, taskScore, ideaScore, hasDate)) {
+      return {
+        suggested_target: defaultBias,
+        reason: 'needs_clarification',
+        normalized_title: normalizedTitle,
+        capture_hints: this.withClarificationHints(captureHints, defaultBias),
+      };
+    }
+
     // Clear keyword winner
     if (adjustedTaskScore > ideaScore) {
       return {
@@ -154,5 +195,46 @@ export class CaptureService {
       (count, signal) => count + (text.includes(signal) ? 1 : 0),
       0,
     );
+  }
+
+  private needsClarification(
+    text: string,
+    taskScore: number,
+    ideaScore: number,
+    hasDate: boolean,
+  ): boolean {
+    if (hasDate || taskScore > 0 || ideaScore > 0) {
+      return false;
+    }
+
+    const compactText = text
+      .replace(/[.?!~…\s]/g, '')
+      .trim()
+      .toLowerCase();
+
+    if (compactText.length <= 1) {
+      return true;
+    }
+
+    if (VAGUE_FILLERS.includes(compactText)) {
+      return true;
+    }
+
+    return /^[ㅋㅎㅠㅜ]+$/.test(compactText);
+  }
+
+  private withClarificationHints(
+    hints: AnalyzeResult['capture_hints'],
+    defaultBias: SuggestedTarget,
+  ): AnalyzeResult['capture_hints'] {
+    return {
+      placeholder: hints?.placeholder ?? '한 줄만 더 붙여보세요',
+      task_hint: hints?.task_hint ?? null,
+      idea_hint: hints?.idea_hint ?? null,
+      clarification_title: '조금만 더 구체화해볼까요?',
+      clarification_body:
+        '저장하기 전에 방향을 고르면 태스크나 아이디어로 더 정확하게 정리할 수 있어요.',
+      clarification_prompts: CLARIFICATION_PROMPTS_BY_BIAS[defaultBias],
+    };
   }
 }
