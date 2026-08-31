@@ -18,7 +18,7 @@
     "prisma:migrate:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "prisma:validate": "prisma validate --schema prisma/schema.prisma",
     "start": "node dist/main.js",
-    "start:dev": "tsx watch src/main.ts",
+    "start:dev": "node --watch -r ts-node/register src/main.ts",
     "test:provider-verifier": "npm run build && node scripts/test-provider-verification.js",
     "test": "jest",
     "test:watch": "jest --watch",

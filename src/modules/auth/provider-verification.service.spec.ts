@@ -5,17 +5,25 @@ import { AuthProvider } from '@prisma/client';
 import { ProviderVerificationService } from './provider-verification.service';
 
 describe('ProviderVerificationService', () => {
+  const originalFetch = globalThis.fetch;
+
   let service: ProviderVerificationService;
-  let fetchSpy: jest.SpiedFunction<typeof fetch>;
+  let fetchSpy: jest.MockedFunction<typeof fetch>;
 
   beforeEach(() => {
     service = new ProviderVerificationService({
       get: jest.fn(),
     } as unknown as ConfigService);
-    fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+    // globalThis.fetch는 테스트 샌드박스의 own property가 아니라서
+    // jest.spyOn + restoreAllMocks 조합이 복원 대신 삭제해 버린다.
+    // 그러면 두 번째 테스트의 beforeEach에서 spyOn이 실패한다.
+    fetchSpy = jest.fn() as jest.MockedFunction<typeof fetch>;
+    globalThis.fetch = fetchSpy;
   });
 
   afterEach(() => {
+    globalThis.fetch = originalFetch;
     jest.restoreAllMocks();
   });
 
