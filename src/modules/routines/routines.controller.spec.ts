@@ -85,3 +85,79 @@ describe('RoutinesController recommendation-window HTTP contract', () => {
     expect(service.updateRecommendationWindow).not.toHaveBeenCalled();
   });
 });
+
+describe('RoutinesController edit/end HTTP contract', () => {
+  const routineId = '4cbb9435-c649-4fae-8bb5-487e70393f27';
+  const service = { updateRoutine: jest.fn(), endRoutine: jest.fn(), updateRecommendationWindow: jest.fn() };
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [RoutinesController],
+      providers: [{ provide: RoutinesService, useValue: service }],
+    })
+      .overrideGuard(AuthGuard)
+      .useValue({
+        canActivate(context: ExecutionContext) {
+          context.switchToHttp().getRequest().user = { userId: 'user-1', sessionId: 'session-1' };
+          return true;
+        },
+      })
+      .compile();
+    app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    app.setGlobalPrefix('v1');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, forbidUnknownValues: false }));
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+  beforeEach(() => jest.clearAllMocks());
+  afterAll(async () => app.close());
+
+  it.each([
+    { title: '운동하기', timesPerWeek: 3 },
+    { title: '운동하기', daysOfWeek: [0, 6], note: '주말', recommendationWindow: null },
+    { title: '운동하기', timesPerWeek: 6, note: null, recommendationWindow: { mode: 'ANYTIME' } },
+  ])('passes a valid edit to the service for the authenticated user: %j', async (payload) => {
+    service.updateRoutine.mockResolvedValue({ id: routineId });
+    const response = await app.inject({ method: 'PATCH', url: `/v1/routines/${routineId}`, payload });
+    expect(response.statusCode).toBe(200);
+    expect(service.updateRoutine).toHaveBeenCalledWith('user-1', routineId, payload);
+    expect(service.updateRecommendationWindow).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {},
+    { timesPerWeek: 3 },
+    { title: '', timesPerWeek: 3 },
+    { title: '운동하기', timesPerWeek: 0 },
+    { title: '운동하기', timesPerWeek: 7 },
+    { title: '운동하기', daysOfWeek: [7] },
+    { title: '운동하기', daysOfWeek: [1, 1] },
+    { title: '운동하기', daysOfWeek: ['1'] },
+    { title: '운동하기', timesPerWeek: 3, recommendationWindow: { mode: 'UNKNOWN' } },
+  ])('rejects malformed edits before invoking the service: %j', async (payload) => {
+    const response = await app.inject({ method: 'PATCH', url: `/v1/routines/${routineId}`, payload });
+    expect(response.statusCode).toBe(400);
+    expect(service.updateRoutine).not.toHaveBeenCalled();
+  });
+
+  it('ends a routine with 200 and the authenticated user', async () => {
+    service.endRoutine.mockResolvedValue({ id: routineId, isActive: false });
+    const response = await app.inject({ method: 'POST', url: `/v1/routines/${routineId}/end` });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ id: routineId, isActive: false });
+    expect(service.endRoutine).toHaveBeenCalledWith('user-1', routineId);
+  });
+
+  it.each([
+    ['PATCH', '/v1/routines/not-a-uuid'],
+    ['POST', '/v1/routines/not-a-uuid/end'],
+  ])('rejects a malformed routine UUID (%s %s)', async (method, url) => {
+    const response = await app.inject({
+      method: method as 'PATCH' | 'POST', url, payload: { title: '운동하기', timesPerWeek: 3 },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(service.updateRoutine).not.toHaveBeenCalled();
+    expect(service.endRoutine).not.toHaveBeenCalled();
+  });
+});

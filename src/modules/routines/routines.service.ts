@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -23,8 +24,10 @@ import {
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { CreateRoutineDto } from './dto/create-routine.dto';
 import { isRecommendationWindow, type RecommendationWindow } from './dto/recommendation-window';
+import { resolveRoutineCadence, type RoutineCadence } from './dto/routine-cadence';
 import { isScheduleDueAt } from './dto/schedule-routine.dto';
 import { UpdateRecommendationWindowDto } from './dto/update-recommendation-window.dto';
+import { UpdateRoutineDto } from './dto/update-routine.dto';
 
 type RoutineTaskSource = Pick<
   Task,
@@ -42,6 +45,8 @@ type RoutineCadenceRule = {
   daysOfWeek?: number[];
   timesPerWeek?: number;
   recommendationWindow?: RecommendationWindow | null;
+  // 수정으로 바뀌기 전 이름들. 루틴 할 일은 제목으로 연결되므로 이력 집계에 쓴다.
+  previousNames?: string[];
 };
 
 type WeeklyProgress = {
@@ -49,6 +54,24 @@ type WeeklyProgress = {
   achieved: boolean;
   streak: number;
 };
+
+function cadenceTypeOf(cadence: RoutineCadence): RoutineCadenceType {
+  return 'timesPerWeek' in cadence ? RoutineCadenceType.CUSTOM : RoutineCadenceType.WEEKLY;
+}
+
+function previousNamesOf(routine: Routine): string[] {
+  const names = (routine.cadencePayloadJson as RoutineCadenceRule | null)?.previousNames;
+  return Array.isArray(names) ? names.filter((name) => typeof name === 'string') : [];
+}
+
+function titlesOf(routine: Routine): string[] {
+  return [routine.name, ...previousNamesOf(routine).filter((name) => name !== routine.name)];
+}
+
+function titleFilterOf(routine: Routine): string | { in: string[] } {
+  const titles = titlesOf(routine);
+  return titles.length === 1 ? routine.name : { in: titles };
+}
 
 @Injectable()
 export class RoutinesService {
@@ -58,32 +81,20 @@ export class RoutinesService {
 
   async createRoutine(userId: string, dto: CreateRoutineDto) {
     this.logger.log(`Creating routine for user: ${userId}`);
-    const hasDays = Array.isArray(dto.daysOfWeek) && dto.daysOfWeek.length > 0;
-    const hasTimesPerWeek = dto.timesPerWeek !== undefined;
-
-    if (hasDays === hasTimesPerWeek) {
-      throw new BadRequestException(
-        'Provide exactly one of daysOfWeek or timesPerWeek.',
-      );
+    const cadencePayload = this.requireCadence(dto);
+    this.assertOptionalWindow(dto.recommendationWindow);
+    const title = dto.title.trim();
+    if (!title) {
+      throw new BadRequestException('title must not be empty.');
     }
-
-    if (dto.recommendationWindow !== undefined && dto.recommendationWindow !== null
-      && !isRecommendationWindow(dto.recommendationWindow)) {
-      throw new BadRequestException('Invalid recommendationWindow.');
-    }
-
-    const cadencePayload = hasTimesPerWeek
-      ? { timesPerWeek: dto.timesPerWeek }
-      : { daysOfWeek: dto.daysOfWeek };
+    await this.assertRoutineTitlesAvailable(userId, [title]);
 
     return this.prisma.routine.create({
       data: {
         userId,
-        name: dto.title,
+        name: title,
         note: dto.note,
-        cadenceType: hasTimesPerWeek
-          ? RoutineCadenceType.CUSTOM
-          : RoutineCadenceType.WEEKLY,
+        cadenceType: cadenceTypeOf(cadencePayload),
         isActive: dto.isActive ?? true,
         cadencePayloadJson: {
           ...cadencePayload,
@@ -92,6 +103,78 @@ export class RoutinesService {
             : {}),
         } as Prisma.InputJsonValue,
       },
+    });
+  }
+
+  /**
+   * 이름·메모·반복 설정·추천 시간을 바꾼다. 같은 루틴 ID를 유지하고, 이미 만들어진
+   * 할 일과 수행 기록은 건드리지 않는다. 이름이 바뀌면 이전 이름을 payload에 남겨
+   * 이전 이름으로 기록된 할 일도 계속 이 루틴의 이력으로 집계한다.
+   */
+  async updateRoutine(userId: string, routineId: string, dto: UpdateRoutineDto) {
+    const cadence = this.requireCadence(dto);
+    this.assertOptionalWindow(dto.recommendationWindow);
+    const title = typeof dto.title === 'string' ? dto.title.trim() : '';
+    if (!title) {
+      throw new BadRequestException('title must not be empty.');
+    }
+
+    const routine = await this.findOwnedRoutine(userId, routineId);
+    this.assertActive(routine, 'Ended routines cannot be edited.');
+    if (routine.name !== title) {
+      await this.assertRoutineTitlesAvailable(userId, [title, ...titlesOf(routine)], routine.id);
+    }
+
+    // 반복 설정만 교체하고 추천 시간 등 다른 키는 유지한다(요일과 주 N회는 서로 배타적).
+    const payload: Prisma.JsonObject = {
+      ...((routine.cadencePayloadJson as Prisma.JsonObject | null) ?? {}),
+    };
+    delete payload.daysOfWeek;
+    delete payload.timesPerWeek;
+    Object.assign(payload, cadence);
+
+    if (dto.recommendationWindow === null) {
+      delete payload.recommendationWindow;
+    } else if (dto.recommendationWindow !== undefined) {
+      payload.recommendationWindow = dto.recommendationWindow;
+    }
+
+    // 기존 할 일의 제목은 바꾸지 않는다.
+    const previousNames = previousNamesOf(routine).filter((name) => name !== title);
+    if (routine.name !== title && !previousNames.includes(routine.name)) {
+      previousNames.push(routine.name);
+    }
+    if (previousNames.length > 0) {
+      payload.previousNames = previousNames;
+    } else {
+      delete payload.previousNames;
+    }
+
+    const note = dto.note === undefined
+      ? routine.note
+      : dto.note === null || dto.note.trim() === '' ? null : dto.note.trim();
+
+    return this.prisma.routine.update({
+      where: { id: routineId, userId },
+      data: {
+        name: title,
+        note,
+        cadenceType: cadenceTypeOf(cadence),
+        cadencePayloadJson: payload,
+      },
+    });
+  }
+
+  /** 루틴을 비활성화한다. 루틴 행과 기존 할 일·수행 기록은 지우지 않으며, 반복 호출해도 같다. */
+  async endRoutine(userId: string, routineId: string) {
+    const routine = await this.findOwnedRoutine(userId, routineId);
+    if (!routine.isActive) {
+      return routine;
+    }
+
+    return this.prisma.routine.update({
+      where: { id: routineId, userId },
+      data: { isActive: false },
     });
   }
 
@@ -105,12 +188,8 @@ export class RoutinesService {
       throw new BadRequestException('Provide recommendationWindow as a valid window or null.');
     }
 
-    const routine = await this.prisma.routine.findFirst({
-      where: { id: routineId, userId },
-    });
-    if (!routine) {
-      throw new NotFoundException('Routine was not found.');
-    }
+    const routine = await this.findOwnedRoutine(userId, routineId);
+    this.assertActive(routine, 'Ended routines cannot be edited.');
 
     const payload = {
       ...(routine.cadencePayloadJson as Prisma.JsonObject | null),
@@ -160,7 +239,7 @@ export class RoutinesService {
 
           const localDueDate = parseLocalDate(localDate);
           const existing = await tx.task.findFirst({
-            where: { userId, title: routine.name, sourceType: TaskSourceType.ROUTINE, localDueDate },
+            where: { userId, title: titleFilterOf(routine), sourceType: TaskSourceType.ROUTINE, localDueDate },
           });
           if (existing) {
             if (existing.status === TaskStatus.DONE || existing.status === TaskStatus.ARCHIVED) {
@@ -239,7 +318,7 @@ export class RoutinesService {
 
     const localDueDate = parseLocalDate(localDate);
     const task =
-      (await this.findRoutineTaskForDate(userId, routine.name, localDate)) ??
+      (await this.findRoutineTaskForDate(userId, routine, localDate)) ??
       (await this.createRoutineTask(userId, routine, localDate, user.timezone));
 
     if (task.status === TaskStatus.DONE) {
@@ -279,6 +358,8 @@ export class RoutinesService {
       throw new NotFoundException('Routine was not found.');
     }
 
+    this.assertActive(routine, 'Ended routines cannot be recorded.');
+
     if (this.timesPerWeekOf(routine) === null) {
       throw new BadRequestException(
         'check-today is only available for times-per-week routines.',
@@ -287,7 +368,7 @@ export class RoutinesService {
 
     const existingTask = await this.findRoutineTaskForDate(
       userId,
-      routine.name,
+      routine,
       localDate,
     );
     let task = existingTask;
@@ -341,7 +422,7 @@ export class RoutinesService {
       // 오늘 이미 이 루틴으로 Task가 생성되었는지 확인 (중복 생성 방지)
       const existingTask = await this.findRoutineTaskForDate(
         userId,
-        routine.name,
+        routine,
         localDate,
       );
 
@@ -360,7 +441,7 @@ export class RoutinesService {
     localDate: string,
     routines: Routine[],
   ) {
-    const names = [...new Set(routines.map((routine) => routine.name))];
+    const names = [...new Set(routines.flatMap(titlesOf))];
     const tasks = names.length === 0
       ? []
       : await this.prisma.task.findMany({
@@ -383,7 +464,8 @@ export class RoutinesService {
     localDate: string,
     timezone: string,
   ) {
-    const routineTasks = tasks.filter((task) => task.title === routine.name);
+    const titles = titlesOf(routine);
+    const routineTasks = tasks.filter((task) => titles.includes(task.title));
     const todayTask = routineTasks.find(
       (task) => this.taskLocalDate(task, timezone) === localDate,
     );
@@ -603,17 +685,60 @@ export class RoutinesService {
 
   private async findRoutineTaskForDate(
     userId: string,
-    title: string,
+    routine: Routine,
     localDate: string,
   ) {
     return this.prisma.task.findFirst({
       where: {
         userId,
-        title,
+        title: titleFilterOf(routine),
         sourceType: TaskSourceType.ROUTINE,
         localDueDate: parseLocalDate(localDate),
       },
     });
+  }
+
+  private requireCadence(input: { daysOfWeek?: number[]; timesPerWeek?: number }): RoutineCadence {
+    const cadence = resolveRoutineCadence(input);
+    if (!cadence) {
+      throw new BadRequestException('Provide exactly one of daysOfWeek or timesPerWeek.');
+    }
+    return cadence;
+  }
+
+  private assertOptionalWindow(window: unknown) {
+    if (window !== undefined && window !== null && !isRecommendationWindow(window)) {
+      throw new BadRequestException('Invalid recommendationWindow.');
+    }
+  }
+
+  private async assertRoutineTitlesAvailable(
+    userId: string, titles: string[], exceptId?: string,
+  ) {
+    // Older tasks are linked by title. An archived routine or a former name
+    // can still own records, so neither name is safe to assign to a different routine.
+    const routines = await this.prisma.routine.findMany({ where: { userId } });
+    const reserved = new Set(titles);
+    if (routines.some((other) => other.id !== exceptId
+      && titlesOf(other).some((title) => reserved.has(title)))) {
+      throw new ConflictException('This name overlaps another routine or its past records.');
+    }
+  }
+
+  private assertActive(routine: Routine, message: string) {
+    if (!routine.isActive) {
+      throw new BadRequestException(message);
+    }
+  }
+
+  private async findOwnedRoutine(userId: string, routineId: string): Promise<Routine> {
+    const routine = await this.prisma.routine.findFirst({
+      where: { id: routineId, userId },
+    });
+    if (!routine) {
+      throw new NotFoundException('Routine was not found.');
+    }
+    return routine;
   }
 
   private taskLocalDate(

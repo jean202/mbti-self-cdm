@@ -144,6 +144,7 @@ describe('RoutinesService', () => {
 
     it('keeps weekday routines as WEEKLY cadence', async () => {
       const prisma = createMockPrisma();
+      prisma.routine.findMany.mockResolvedValueOnce([]);
       const service = new RoutinesService(prisma);
 
       await service.createRoutine('user-1', { title: '이불 개기', daysOfWeek: [1, 3] });

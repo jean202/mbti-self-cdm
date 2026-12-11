@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   Patch,
   ParseUUIDPipe,
@@ -17,6 +18,7 @@ import type { RequestUser } from '../../common/types/request-user.type';
 import { CreateRoutineDto } from './dto/create-routine.dto';
 import { ScheduleRoutineDto } from './dto/schedule-routine.dto';
 import { UpdateRecommendationWindowDto } from './dto/update-recommendation-window.dto';
+import { UpdateRoutineDto } from './dto/update-routine.dto';
 import { RoutinesService } from './routines.service';
 
 @ApiTags('Routines')
@@ -33,6 +35,26 @@ export class RoutinesController {
     @Body() dto: CreateRoutineDto,
   ) {
     return this.routinesService.createRoutine(user.userId, dto);
+  }
+
+  @Patch(':routine_id')
+  @ApiOperation({ summary: '루틴 수정 (이름·메모·반복 설정·추천 시간)' })
+  updateRoutine(
+    @CurrentUser() user: RequestUser,
+    @Param('routine_id', new ParseUUIDPipe()) routineId: string,
+    @Body() dto: UpdateRoutineDto,
+  ) {
+    return this.routinesService.updateRoutine(user.userId, routineId, dto);
+  }
+
+  @Post(':routine_id/end')
+  @HttpCode(200)
+  @ApiOperation({ summary: '루틴 종료 (비활성화, 기존 기록 유지)' })
+  endRoutine(
+    @CurrentUser() user: RequestUser,
+    @Param('routine_id', new ParseUUIDPipe()) routineId: string,
+  ) {
+    return this.routinesService.endRoutine(user.userId, routineId);
   }
 
   @Patch(':routine_id/recommendation-window')
