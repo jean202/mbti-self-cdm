@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -17,6 +18,7 @@ import type { RequestUser } from '../../common/types/request-user.type';
 import { CreateRoutineDto } from './dto/create-routine.dto';
 import { ScheduleRoutineDto } from './dto/schedule-routine.dto';
 import { UpdateRecommendationWindowDto } from './dto/update-recommendation-window.dto';
+import { UpdateRoutineDto } from './dto/update-routine.dto';
 import { RoutinesService } from './routines.service';
 
 @ApiTags('Routines')
@@ -33,6 +35,31 @@ export class RoutinesController {
     @Body() dto: CreateRoutineDto,
   ) {
     return this.routinesService.createRoutine(user.userId, dto);
+  }
+
+  @Patch(':routine_id')
+  @ApiOperation({
+    summary: '루틴 수정 / 일시중지(보관)·재개',
+    description: '보낸 필드만 바뀝니다. isActive=false면 일시중지: 오늘 이후 아직 안 한 루틴 Task를 지우고 새로 만들지 않습니다. 완료·건너뜀 기록은 유지됩니다.',
+  })
+  updateRoutine(
+    @CurrentUser() user: RequestUser,
+    @Param('routine_id', new ParseUUIDPipe()) routineId: string,
+    @Body() dto: UpdateRoutineDto,
+  ) {
+    return this.routinesService.updateRoutine(user.userId, routineId, dto);
+  }
+
+  @Delete(':routine_id')
+  @ApiOperation({
+    summary: '루틴 삭제',
+    description: '아직 안 한 루틴 Task도 함께 지웁니다. 완료·건너뜀 기록은 남습니다.',
+  })
+  deleteRoutine(
+    @CurrentUser() user: RequestUser,
+    @Param('routine_id', new ParseUUIDPipe()) routineId: string,
+  ) {
+    return this.routinesService.deleteRoutine(user.userId, routineId);
   }
 
   @Patch(':routine_id/recommendation-window')
