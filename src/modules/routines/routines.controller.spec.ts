@@ -9,7 +9,11 @@ import { RoutinesService } from './routines.service';
 describe('RoutinesController recommendation-window HTTP contract', () => {
   const routineId = '4cbb9435-c649-4fae-8bb5-487e70393f27';
   const url = `/v1/routines/${routineId}/recommendation-window`;
-  const service = { updateRecommendationWindow: jest.fn() };
+  const service = {
+    updateRecommendationWindow: jest.fn(),
+    updateRoutine: jest.fn(),
+    deleteRoutine: jest.fn(),
+  };
   let app: NestFastifyApplication;
 
   beforeAll(async () => {
@@ -83,5 +87,40 @@ describe('RoutinesController recommendation-window HTTP contract', () => {
     });
     expect(response.statusCode).toBe(400);
     expect(service.updateRecommendationWindow).not.toHaveBeenCalled();
+  });
+
+  describe('PATCH /v1/routines/:id and DELETE', () => {
+    const base = `/v1/routines/${routineId}`;
+
+    it.each([
+      { isActive: false },
+      { title: '가벼운 걷기', note: null },
+      { daysOfWeek: [1, 3, 5] },
+      { timesPerWeek: 2 },
+    ])('accepts %j', async (payload) => {
+      service.updateRoutine.mockResolvedValue({ id: routineId });
+      const res = await app.inject({ method: 'PATCH', url: base, payload });
+      expect(res.statusCode).toBe(200);
+      expect(service.updateRoutine).toHaveBeenCalledWith('user-1', routineId, expect.objectContaining(payload));
+    });
+
+    it.each([
+      { isActive: 'no' },
+      { title: '' },
+      { daysOfWeek: [7] },
+      { daysOfWeek: [] },
+      { timesPerWeek: 7 },
+    ])('rejects %j', async (payload) => {
+      const res = await app.inject({ method: 'PATCH', url: base, payload });
+      expect(res.statusCode).toBe(400);
+      expect(service.updateRoutine).not.toHaveBeenCalled();
+    });
+
+    it('deletes', async () => {
+      service.deleteRoutine.mockResolvedValue({ deleted: true });
+      const res = await app.inject({ method: 'DELETE', url: base });
+      expect(res.statusCode).toBe(200);
+      expect(service.deleteRoutine).toHaveBeenCalledWith('user-1', routineId);
+    });
   });
 });
