@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -25,6 +26,14 @@ import { CreateRoutineDto } from './dto/create-routine.dto';
 import { isRecommendationWindow, type RecommendationWindow } from './dto/recommendation-window';
 import { isScheduleDueAt } from './dto/schedule-routine.dto';
 import { UpdateRecommendationWindowDto } from './dto/update-recommendation-window.dto';
+import { UpdateRoutineDto } from './dto/update-routine.dto';
+
+// Routine tasks the user has not finished or skipped yet.
+const PENDING_TASK_STATUSES: TaskStatus[] = [
+  TaskStatus.INBOX,
+  TaskStatus.PLANNED,
+  TaskStatus.IN_PROGRESS,
+];
 
 type RoutineTaskSource = Pick<
   Task,
@@ -124,6 +133,142 @@ export class RoutinesService {
     return this.prisma.routine.update({
       where: { id: routineId, userId },
       data: { cadencePayloadJson: payload },
+    });
+  }
+
+  /**
+   * Edits a routine and/or pauses (isActive=false) or resumes it.
+   * Routine tasks are linked to their routine by title, so a rename also renames
+   * the routine's tasks to keep history and streaks attached. Completed (DONE)
+   * and skipped (ARCHIVED) tasks are never removed.
+   */
+  async updateRoutine(userId: string, routineId: string, dto: UpdateRoutineDto) {
+    const hasDays = Array.isArray(dto.daysOfWeek);
+    const hasTimesPerWeek = dto.timesPerWeek !== undefined && dto.timesPerWeek !== null;
+    if (hasDays && hasTimesPerWeek) {
+      throw new BadRequestException('Provide at most one of daysOfWeek or timesPerWeek.');
+    }
+
+    const title = dto.title?.trim();
+    if (dto.title !== undefined && !title) {
+      throw new BadRequestException('title must not be empty.');
+    }
+
+    const user = await this.findUserOrThrow(userId);
+    const localDate = resolveRequestedLocalDate(undefined, user.timezone);
+
+    return this.prisma.$transaction(async (tx) => {
+      const routine = await tx.routine.findFirst({ where: { id: routineId, userId } });
+      if (!routine) {
+        throw new NotFoundException('Routine was not found.');
+      }
+
+      const renamed = title !== undefined && title !== routine.name;
+      if (renamed) {
+        const clash = await tx.routine.findFirst({
+          where: { userId, name: title, id: { not: routineId } },
+          select: { id: true },
+        });
+        if (clash) {
+          throw new ConflictException('A routine with the same title already exists.');
+        }
+      }
+
+      const data: Prisma.RoutineUpdateInput = {};
+      if (renamed) data.name = title;
+      if (dto.note !== undefined) data.note = dto.note?.trim() ? dto.note.trim() : null;
+      if (dto.isActive !== undefined) data.isActive = dto.isActive;
+
+      const cadenceChanged = hasDays || hasTimesPerWeek;
+      let nextPayload = routine.cadencePayloadJson as RoutineCadenceRule | null;
+      if (cadenceChanged) {
+        const window = nextPayload?.recommendationWindow;
+        nextPayload = {
+          ...(hasTimesPerWeek
+            ? { timesPerWeek: dto.timesPerWeek }
+            : { daysOfWeek: [...new Set(dto.daysOfWeek)].sort((a, b) => a - b) }),
+          ...(window !== undefined ? { recommendationWindow: window } : {}),
+        };
+        data.cadenceType = hasTimesPerWeek
+          ? RoutineCadenceType.CUSTOM
+          : RoutineCadenceType.WEEKLY;
+        data.cadencePayloadJson = nextPayload as Prisma.InputJsonValue;
+      }
+
+      // Another routine sharing the old title would own the same tasks; leave them alone.
+      const sharesTitle = await tx.routine.findFirst({
+        where: { userId, name: routine.name, id: { not: routineId } },
+        select: { id: true },
+      });
+
+      if (!sharesTitle) {
+        const pendingFromToday = {
+          userId,
+          sourceType: TaskSourceType.ROUTINE,
+          title: routine.name,
+          status: { in: PENDING_TASK_STATUSES },
+          localDueDate: { gte: parseLocalDate(localDate) },
+        };
+        const willBeActive = dto.isActive ?? routine.isActive;
+
+        if (!willBeActive) {
+          await tx.task.deleteMany({ where: pendingFromToday });
+        } else if (cadenceChanged && nextPayload?.daysOfWeek) {
+          const days = nextPayload.daysOfWeek;
+          const pending = await tx.task.findMany({
+            where: pendingFromToday,
+            select: { id: true, localDueDate: true },
+          });
+          const notDueAnymore = pending
+            .filter((task) => task.localDueDate
+              && !days.includes(task.localDueDate.getUTCDay()))
+            .map((task) => task.id);
+          if (notDueAnymore.length > 0) {
+            await tx.task.deleteMany({ where: { userId, id: { in: notDueAnymore } } });
+          }
+        }
+
+        if (renamed) {
+          await tx.task.updateMany({
+            where: { userId, sourceType: TaskSourceType.ROUTINE, title: routine.name },
+            data: { title },
+          });
+        }
+      }
+
+      return tx.routine.update({ where: { id: routineId, userId }, data });
+    });
+  }
+
+  /**
+   * Deletes a routine. Its unfinished tasks go with it; completed and skipped
+   * tasks stay as history.
+   */
+  async deleteRoutine(userId: string, routineId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const routine = await tx.routine.findFirst({ where: { id: routineId, userId } });
+      if (!routine) {
+        throw new NotFoundException('Routine was not found.');
+      }
+
+      const sharesTitle = await tx.routine.findFirst({
+        where: { userId, name: routine.name, id: { not: routineId } },
+        select: { id: true },
+      });
+      const removed = sharesTitle
+        ? { count: 0 }
+        : await tx.task.deleteMany({
+            where: {
+              userId,
+              sourceType: TaskSourceType.ROUTINE,
+              title: routine.name,
+              status: { in: PENDING_TASK_STATUSES },
+            },
+          });
+
+      await tx.routine.delete({ where: { id: routineId, userId } });
+
+      return { routine_id: routineId, deleted: true, removed_task_count: removed.count };
     });
   }
 
