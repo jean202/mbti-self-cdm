@@ -43,7 +43,8 @@ function setup(cadence: 'WEEKLY' | 'CUSTOM' = 'CUSTOM', records: Task[] = []) {
   const ownedBy = (where: Where) =>
     where.userId === stored.userId && (where.id === undefined || where.id === stored.id)
     && (where.isActive === undefined || where.isActive === stored.isActive);
-  const prisma = {
+  const prisma: any = {
+    $transaction: jest.fn().mockImplementation((run) => run(prisma)),
     user: { findUnique: jest.fn().mockResolvedValue({ id: 'user-1', timezone: 'Asia/Seoul' }) },
     routine: {
       findFirst: jest.fn().mockImplementation(({ where }) => (ownedBy(where) ? structuredClone(stored) : null)),
@@ -119,6 +120,34 @@ describe('Routine edit and end', () => {
       expect(stored().cadencePayloadJson).not.toHaveProperty('recommendationWindow');
     });
 
+    it('changes only the fields that were sent', async () => {
+      const { update, stored, expectNoTaskMutations } = setup('WEEKLY');
+      const before = stored();
+      await update({ title: '저녁 운동' });
+      expect(stored()).toMatchObject({
+        name: '저녁 운동', note: before.note, cadenceType: before.cadenceType, isActive: true,
+        cadencePayloadJson: { ...(before.cadencePayloadJson as object), previousNames: ['운동하기'] },
+      });
+      await update({ recommendationWindow: { mode: 'AFTER_WAKE', durationMinutes: 60 } });
+      expect(stored().cadencePayloadJson).toMatchObject({
+        daysOfWeek: [1, 5], recommendationWindow: { mode: 'AFTER_WAKE', durationMinutes: 60 },
+      });
+      expectNoTaskMutations();
+    });
+
+    it('keeps already created tasks when their weekday is no longer selected', async () => {
+      const records = [
+        record('2026-06-05', { status: TaskStatus.PLANNED, completedAt: null }),
+        record('2026-05-29', { status: TaskStatus.INBOX, completedAt: null }),
+      ];
+      const { update, stored, expectNoTaskMutations } = setup('WEEKLY', records);
+      const before = structuredClone(records);
+      await update({ daysOfWeek: [3, 1] });
+      expect(stored().cadencePayloadJson).toMatchObject({ daysOfWeek: [1, 3] });
+      expect(records).toEqual(before);
+      expectNoTaskMutations();
+    });
+
     it('keeps the note when omitted and clears it on null or blank', async () => {
       const { update, stored } = setup();
       await update({ title: '운동하기', timesPerWeek: 3 });
@@ -131,7 +160,6 @@ describe('Routine edit and end', () => {
     });
 
     it.each([
-      [{ title: '운동하기' }],
       [{ title: '운동하기', daysOfWeek: [] }],
       [{ title: '운동하기', daysOfWeek: [1], timesPerWeek: 3 }],
       [{ title: '   ', timesPerWeek: 3 }],
@@ -238,6 +266,18 @@ describe('Routine edit and end', () => {
       const again = await service.endRoutine('user-1', 'routine-1');
       expect(again).toMatchObject({ isActive: false });
       expect(prisma.routine.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('can be restarted later, with or without an edit', async () => {
+      const { service, update, stored, expectNoTaskMutations } = setup('WEEKLY');
+      await service.endRoutine('user-1', 'routine-1');
+      await update({ isActive: true });
+      expect(stored()).toMatchObject({ id: 'routine-1', name: '운동하기', isActive: true });
+      await service.endRoutine('user-1', 'routine-1');
+      await update({ isActive: true, title: '저녁 운동' });
+      expect(stored()).toMatchObject({ name: '저녁 운동', isActive: true });
+      expectNoTaskMutations();
+      await expect(service.generateTodayTasks('user-1', '2026-05-29')).resolves.toEqual({ generated_count: 1 });
     });
 
     it.each([['user-2', 'routine-1'], ['user-1', 'missing']])('returns not found for another account or missing id (%s, %s)', async (userId, routineId) => {

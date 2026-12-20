@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -38,7 +39,10 @@ export class RoutinesController {
   }
 
   @Patch(':routine_id')
-  @ApiOperation({ summary: '루틴 수정 (이름·메모·반복 설정·추천 시간)' })
+  @ApiOperation({
+    summary: '루틴 수정 (이름·메모·반복 설정·추천 시간) / 일시중지(보관)·재개',
+    description: '보낸 필드만 바뀝니다. 내용 수정은 이미 만들어진 Task를 건드리지 않습니다. isActive=false면 일시중지: 오늘 이후 아직 안 한 루틴 Task를 지우고 새로 만들지 않습니다. 완료·건너뜀 기록은 유지됩니다.',
+  })
   updateRoutine(
     @CurrentUser() user: RequestUser,
     @Param('routine_id', new ParseUUIDPipe()) routineId: string,
@@ -55,6 +59,18 @@ export class RoutinesController {
     @Param('routine_id', new ParseUUIDPipe()) routineId: string,
   ) {
     return this.routinesService.endRoutine(user.userId, routineId);
+  }
+
+  @Delete(':routine_id')
+  @ApiOperation({
+    summary: '루틴 삭제',
+    description: '아직 안 한 루틴 Task도 함께 지웁니다. 완료·건너뜀 기록은 남습니다.',
+  })
+  deleteRoutine(
+    @CurrentUser() user: RequestUser,
+    @Param('routine_id', new ParseUUIDPipe()) routineId: string,
+  ) {
+    return this.routinesService.deleteRoutine(user.userId, routineId);
   }
 
   @Patch(':routine_id/recommendation-window')

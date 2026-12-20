@@ -58,5 +58,5 @@ export function resolveRoutineCadence(input: {
 
   return hasTimesPerWeek
     ? { timesPerWeek: input.timesPerWeek as number }
-    : { daysOfWeek: input.daysOfWeek as number[] };
+    : { daysOfWeek: [...new Set(input.daysOfWeek)].sort((a, b) => a - b) };
 }
