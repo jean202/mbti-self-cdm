@@ -20,21 +20,17 @@ const ROUTINE = {
 
 const PENDING = { in: [TaskStatus.INBOX, TaskStatus.PLANNED, TaskStatus.IN_PROGRESS] };
 
-function setup({ routine = ROUTINE as any, clash = null as any, pending = [] as any[] } = {}) {
+function setup({ routine = ROUTINE as any, others = [] as any[] } = {}) {
   const tx = {
     routine: {
-      // 1st call: the routine itself; later calls: title clash / shared-title checks.
-      findFirst: jest.fn().mockImplementation(({ where }) => {
-        if (where.id === 'routine-1') return routine;
-        return where.name === routine?.name ? null : clash;
-      }),
+      findFirst: jest.fn().mockResolvedValue(routine),
+      findMany: jest.fn().mockResolvedValue([...(routine ? [routine] : []), ...others]),
       update: jest.fn().mockImplementation(({ data }) => ({ ...routine, ...data })),
       delete: jest.fn().mockResolvedValue(routine),
     },
     task: {
       deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
       updateMany: jest.fn().mockResolvedValue({ count: 5 }),
-      findMany: jest.fn().mockResolvedValue(pending),
     },
   };
   const prisma = {
@@ -83,22 +79,25 @@ describe('RoutinesService update / pause / delete', () => {
     );
   });
 
-  it('renames the routine and its tasks so history stays attached', async () => {
+  it('renames without rewriting tasks and keeps the old name for history', async () => {
     const { service, tx } = setup();
 
     await service.updateRoutine('user-1', 'routine-1', { title: '  가벼운 걷기 ' });
 
-    expect(tx.task.updateMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1', sourceType: TaskSourceType.ROUTINE, title: '매일 달리기' },
-      data: { title: '가벼운 걷기' },
-    });
-    expect(tx.routine.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { name: '가벼운 걷기' } }),
-    );
+    expect(tx.task.updateMany).not.toHaveBeenCalled();
+    expect(tx.task.deleteMany).not.toHaveBeenCalled();
+    expect(tx.routine.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: {
+        name: '가벼운 걷기',
+        cadencePayloadJson: { ...ROUTINE.cadencePayloadJson, previousNames: ['매일 달리기'] },
+      },
+    }));
   });
 
   it('rejects a title another routine already uses', async () => {
-    const { service, tx } = setup({ clash: { id: 'routine-2' } });
+    const { service, tx } = setup({
+      others: [{ ...ROUTINE, id: 'routine-2', name: '명상' }],
+    });
 
     await expect(
       service.updateRoutine('user-1', 'routine-1', { title: '명상' }),
@@ -106,12 +105,8 @@ describe('RoutinesService update / pause / delete', () => {
     expect(tx.routine.update).not.toHaveBeenCalled();
   });
 
-  it('switches cadence, keeps the recommendation window and drops tasks no longer due', async () => {
-    const pending = [
-      { id: 'fri', localDueDate: new Date('2026-05-29T00:00:00.000Z') },
-      { id: 'mon', localDueDate: new Date('2026-06-01T00:00:00.000Z') },
-    ];
-    const { service, tx } = setup({ pending });
+  it('switches cadence, keeps the recommendation window and leaves created tasks alone', async () => {
+    const { service, tx } = setup();
 
     await service.updateRoutine('user-1', 'routine-1', { daysOfWeek: [3, 1, 1] });
 
@@ -124,9 +119,7 @@ describe('RoutinesService update / pause / delete', () => {
         },
       },
     }));
-    expect(tx.task.deleteMany).toHaveBeenCalledWith({
-      where: { userId: 'user-1', id: { in: ['fri'] } },
-    });
+    expect(tx.task.deleteMany).not.toHaveBeenCalled();
   });
 
   it('switches to times-per-week', async () => {
@@ -170,5 +163,32 @@ describe('RoutinesService update / pause / delete', () => {
     });
     expect(tx.routine.delete).toHaveBeenCalledWith({ where: { id: 'routine-1', userId: 'user-1' } });
     expect(result).toEqual({ routine_id: 'routine-1', deleted: true, removed_task_count: 2 });
+  });
+
+  it('pausing and deleting also cover unfinished tasks made under a former name', async () => {
+    const routine = {
+      ...ROUTINE,
+      cadencePayloadJson: { ...ROUTINE.cadencePayloadJson, previousNames: ['아침 달리기'] },
+    };
+    const title = { in: ['매일 달리기', '아침 달리기'] };
+
+    const pause = setup({ routine });
+    await pause.service.updateRoutine('user-1', 'routine-1', { isActive: false });
+    expect(pause.tx.task.deleteMany.mock.calls[0][0].where).toMatchObject({ title, status: PENDING });
+
+    const remove = setup({ routine });
+    await remove.service.deleteRoutine('user-1', 'routine-1');
+    expect(remove.tx.task.deleteMany.mock.calls[0][0].where).toMatchObject({ title, status: PENDING });
+  });
+
+  it('leaves tasks alone when another routine shares the title', async () => {
+    const others = [{ ...ROUTINE, id: 'routine-2' }];
+    const { service, tx } = setup({ others });
+
+    await service.updateRoutine('user-1', 'routine-1', { isActive: false });
+    const result = await service.deleteRoutine('user-1', 'routine-1');
+
+    expect(tx.task.deleteMany).not.toHaveBeenCalled();
+    expect(result.removed_task_count).toBe(0);
   });
 });

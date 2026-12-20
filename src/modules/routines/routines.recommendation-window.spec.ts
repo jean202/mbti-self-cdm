@@ -101,7 +101,8 @@ describe('Routine recommendation windows', () => {
 
   describe('create and read', () => {
     it.each(WINDOWS)('roundtrips a recommendation window and preserves the create response: %j', async (window) => {
-      const { service, stored, expectNoTaskMutations } = setup();
+      const { service, stored, expectNoTaskMutations, prisma } = setup();
+      prisma.routine.findMany.mockResolvedValueOnce([]);
       const created = await service.createRoutine('user-1', {
         title: '운동하기', timesPerWeek: 3, recommendationWindow: window,
       } as CreateRoutineDto);
@@ -117,7 +118,8 @@ describe('Routine recommendation windows', () => {
     });
 
     it('adds a window without changing weekday cadence', async () => {
-      const { service } = setup('WEEKLY');
+      const { service, prisma } = setup('WEEKLY');
+      prisma.routine.findMany.mockResolvedValueOnce([]);
       const created = await service.createRoutine('user-1', {
         title: '운동하기', daysOfWeek: [1, 3], recommendationWindow: { mode: 'ANYTIME' },
       });
@@ -128,7 +130,8 @@ describe('Routine recommendation windows', () => {
     });
 
     it('omits the JSON key when create does not provide a window', async () => {
-      const { service } = setup();
+      const { service, prisma } = setup();
+      prisma.routine.findMany.mockResolvedValueOnce([]);
       const created = await service.createRoutine('user-1', { title: '운동하기', timesPerWeek: 3 });
       expect(created.cadencePayloadJson).toEqual({ timesPerWeek: 3 });
       const [read] = await service.getRoutines('user-1');
@@ -136,7 +139,8 @@ describe('Routine recommendation windows', () => {
     });
 
     it('stores explicit null on create and reads it as no recommendations', async () => {
-      const { service } = setup();
+      const { service, prisma } = setup();
+      prisma.routine.findMany.mockResolvedValueOnce([]);
       const created = await service.createRoutine('user-1', {
         title: '운동하기', timesPerWeek: 3, recommendationWindow: null,
       });
