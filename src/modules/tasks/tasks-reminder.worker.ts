@@ -8,6 +8,14 @@ import { requestContext } from '../../common/logging/request-context';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { QueueService } from '../../infra/queue/queue.service';
 
+/**
+ * 의도적으로 등록하지 않음 (2026-12-29 결정). TasksModule의 providers에 없으므로 실행되지 않는다.
+ *
+ * - 앱이 `reminder_at`을 보내지 않아 처리할 대상이 없다 (운영 DB에도 0건).
+ * - 실제 푸시(FCM/APNs) 없이 로그만 남기고 "보냄"으로 표시하므로, 지금 켜면 알림이 온 것처럼 처리된다.
+ *
+ * 등록할 때: 앱의 알림 시간 입력과 실제 푸시 발송을 함께 완성한 뒤 TasksModule에 추가한다.
+ */
 @Injectable()
 export class TasksReminderWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TasksReminderWorker.name);

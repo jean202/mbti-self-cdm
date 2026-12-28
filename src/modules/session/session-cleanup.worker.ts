@@ -8,6 +8,14 @@ import { requestContext } from '../../common/logging/request-context';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { QueueService } from '../../infra/queue/queue.service';
 
+/**
+ * 의도적으로 등록하지 않음 (2026-12-29 결정). SessionModule의 providers에 없으므로 실행되지 않는다.
+ *
+ * - 회원 탈퇴(사용자 삭제) 기능이 없어 주인 없는 세션이 생기지 않는다.
+ * - 세션은 Redis TTL(기본 30일)로 스스로 만료된다.
+ *
+ * 등록할 때: 회원 탈퇴 기능을 만들면서 SessionModule에 추가한다.
+ */
 @Injectable()
 export class SessionCleanupWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SessionCleanupWorker.name);
