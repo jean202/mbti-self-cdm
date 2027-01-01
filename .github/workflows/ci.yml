@@ -50,6 +50,12 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check docs/openapi.json matches the code
+        run: |
+          node scripts/export-openapi.js
+          git diff --exit-code -- docs/openapi.json \
+            || { echo "::error::docs/openapi.json is out of date. Run 'npm run export:openapi' and commit the result."; exit 1; }
+
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v7

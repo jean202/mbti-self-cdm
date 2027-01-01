@@ -915,9 +915,29 @@
             "name": "cursor",
             "required": false,
             "in": "query",
-            "description": "Cursor for pagination (last item ID)",
+            "description": "Opaque timestamp/ID cursor; owned legacy UUID cursors remain supported",
             "schema": {
               "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Case-insensitive substring search in title and note",
+            "schema": {
+              "maxLength": 4000,
+              "type": "string"
+            }
+          },
+          {
+            "name": "review_before",
+            "required": false,
+            "in": "query",
+            "description": "Inclusive review date, ACTIVE ideas only",
+            "schema": {
+              "example": "2026-10-18",
               "type": "string"
             }
           },
@@ -1011,6 +1031,32 @@
         "tags": [
           "Ideas"
         ]
+      },
+      "delete": {
+        "operationId": "IdeasController_deleteIdea",
+        "parameters": [
+          {
+            "name": "idea_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Ideas"
+        ]
       }
     },
     "/v1/ideas/{idea_id}/convert-to-task": {
@@ -1082,7 +1128,17 @@
       },
       "get": {
         "operationId": "RoutinesController_getRoutines",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "local_date",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "2026-10-11",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": ""
@@ -1099,10 +1155,195 @@
         ]
       }
     },
+    "/v1/routines/{routine_id}": {
+      "patch": {
+        "description": "보낸 필드만 바뀝니다. 내용 수정은 이미 만들어진 Task를 건드리지 않습니다. isActive=false면 일시중지: 오늘 이후 아직 안 한 루틴 Task를 지우고 새로 만들지 않습니다. 완료·건너뜀 기록은 유지됩니다.",
+        "operationId": "RoutinesController_updateRoutine",
+        "parameters": [
+          {
+            "name": "routine_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoutineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "루틴 수정 (이름·메모·반복 설정·추천 시간) / 일시중지(보관)·재개",
+        "tags": [
+          "Routines"
+        ]
+      },
+      "delete": {
+        "description": "아직 안 한 루틴 Task도 함께 지웁니다. 완료·건너뜀 기록은 남습니다.",
+        "operationId": "RoutinesController_deleteRoutine",
+        "parameters": [
+          {
+            "name": "routine_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "루틴 삭제",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routines/{routine_id}/end": {
+      "post": {
+        "operationId": "RoutinesController_endRoutine",
+        "parameters": [
+          {
+            "name": "routine_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "루틴 종료 (비활성화, 기존 기록 유지)",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routines/{routine_id}/recommendation-window": {
+      "patch": {
+        "operationId": "RoutinesController_updateRecommendationWindow",
+        "parameters": [
+          {
+            "name": "routine_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRecommendationWindowDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "루틴 추천 시간 설정 또는 제거",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routines/{routine_id}/schedule": {
+      "post": {
+        "operationId": "RoutinesController_scheduleRoutine",
+        "parameters": [
+          {
+            "name": "routine_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleRoutineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "선택한 시각에 루틴 Task 예약",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
     "/v1/routines/generate-today": {
       "post": {
         "operationId": "RoutinesController_generateTodayTasks",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "local_date",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "2026-10-11",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": ""
@@ -1130,6 +1371,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "local_date",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "2026-10-11",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1143,6 +1393,44 @@
           }
         ],
         "summary": "오늘 루틴 건너뛰기",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routines/{routine_id}/check-today": {
+      "post": {
+        "operationId": "RoutinesController_checkTodayRoutine",
+        "parameters": [
+          {
+            "name": "routine_id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "local_date",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "2026-10-11",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "주 N회 루틴 오늘 수행 기록",
         "tags": [
           "Routines"
         ]
@@ -2235,10 +2523,15 @@
             "description": "Updated idea status",
             "enum": [
               "ACTIVE",
-              "ARCHIVED",
-              "CONVERTED"
+              "ARCHIVED"
             ],
             "example": "ACTIVE"
+          },
+          "review_on": {
+            "type": "object",
+            "description": "Local date to revisit; null clears it",
+            "example": "2026-10-18",
+            "nullable": true
           },
           "tags": {
             "description": "Updated tags for the idea",
@@ -2283,7 +2576,7 @@
             "example": "호흡에 집중하기"
           },
           "daysOfWeek": {
-            "description": "반복할 요일 (0:일 ~ 6:토)",
+            "description": "반복할 요일 (0:일 ~ 6:토). timesPerWeek와 둘 중 하나만 지정",
             "example": [
               1,
               3,
@@ -2294,6 +2587,22 @@
               "type": "string"
             }
           },
+          "timesPerWeek": {
+            "type": "number",
+            "description": "요일 없이 주 N회 반복 (1~6). daysOfWeek와 둘 중 하나만 지정",
+            "example": 3,
+            "minimum": 1,
+            "maximum": 6
+          },
+          "recommendationWindow": {
+            "type": "object",
+            "description": "추천 시간. CLOCK: startMinutes/endMinutes(0~1439, 서로 다름), AFTER_WAKE/BEFORE_SLEEP: durationMinutes(1~1440), ANYTIME: 기상 시간 내 언제든지. 생략/null이면 자동 추천 없음",
+            "nullable": true,
+            "example": {
+              "mode": "AFTER_WAKE",
+              "durationMinutes": 60
+            }
+          },
           "isActive": {
             "type": "boolean",
             "description": "활성화 여부",
@@ -2301,8 +2610,88 @@
           }
         },
         "required": [
-          "title",
-          "daysOfWeek"
+          "title"
+        ]
+      },
+      "UpdateRoutineDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "루틴 제목",
+            "example": "저녁 산책"
+          },
+          "note": {
+            "type": "string",
+            "description": "설명 및 메모. 생략하면 유지, null 또는 빈 문자열이면 제거",
+            "example": "무릎 회복될 때까지 가볍게",
+            "nullable": true
+          },
+          "daysOfWeek": {
+            "description": "반복할 요일 (0:일 ~ 6:토). timesPerWeek와 둘 중 하나만 지정",
+            "example": [
+              1,
+              3,
+              5
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "timesPerWeek": {
+            "type": "number",
+            "description": "요일 없이 주 N회 반복 (1~6). daysOfWeek와 둘 중 하나만 지정",
+            "example": 3,
+            "minimum": 1,
+            "maximum": 6
+          },
+          "recommendationWindow": {
+            "type": "object",
+            "description": "추천 시간. 생략하면 유지, null이면 제거",
+            "nullable": true,
+            "example": {
+              "mode": "AFTER_WAKE",
+              "durationMinutes": 60
+            }
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "false면 일시중지(보관): 오늘 이후 아직 안 한 루틴 Task를 지우고 더 이상 생성하지 않음. true면 재개. Task를 남기고 멈추려면 POST /routines/:id/end를 쓴다",
+            "example": false
+          }
+        }
+      },
+      "UpdateRecommendationWindowDto": {
+        "type": "object",
+        "properties": {
+          "recommendationWindow": {
+            "type": "object",
+            "description": "필수 추천 시간 설정. CLOCK: startMinutes/endMinutes(0~1439, 서로 다름), AFTER_WAKE/BEFORE_SLEEP: durationMinutes(1~1440), ANYTIME: 기상 시간 내 언제든지. null이면 설정 제거",
+            "nullable": true,
+            "example": {
+              "mode": "CLOCK",
+              "startMinutes": 1320,
+              "endMinutes": 120
+            }
+          }
+        },
+        "required": [
+          "recommendationWindow"
+        ]
+      },
+      "ScheduleRoutineDto": {
+        "type": "object",
+        "properties": {
+          "dueAt": {
+            "type": "string",
+            "description": "예약 시각. UTC Z 또는 시간대 오프셋이 포함된 ISO 8601 문자열",
+            "example": "2026-05-30T08:30:00+09:00",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "dueAt"
         ]
       },
       "CreateMoodEnergyCheckDto": {
