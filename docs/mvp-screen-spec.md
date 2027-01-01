@@ -2,11 +2,11 @@
 
 마지막 업데이트: 2026-03-23
 
-기준 문서: [agent.md](/Users/admin/IdeaProjects/mbti-self-cdm/agent.md)
+기준 문서: [product-direction.md](./product-direction.md)
 
 ## 1. 고정된 제품 결정 사항
 
-이 결정들은 `agent.md`에서 가져온 것이며, 사용자가 명시적으로 바꾸지 않는 한 고정으로 취급한다.
+이 결정들은 `product-direction.md`에서 가져온 것이며, 사용자가 명시적으로 바꾸지 않는 한 고정으로 취급한다.
 
 - 제품: MBTI/cognitive function dynamics에 따라 개인화되는 모바일 우선 자기관리 및 시간관리 앱
 - 핵심 약속: 사용자가 자신의 유형에 맞는 방식으로 하루를 운영하도록 돕는다

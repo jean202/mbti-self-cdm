@@ -4,10 +4,10 @@
 
 기준 문서:
 
-- [technical-stack-decision.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/technical-stack-decision.md)
-- [api-contract.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/api-contract.md)
-- [db-schema.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/db-schema.md)
-- [type-profile-data-model.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/type-profile-data-model.md)
+- [technical-stack-decision.md](./technical-stack-decision.md)
+- [api-contract.md](./api-contract.md)
+- [db-schema.md](./db-schema.md)
+- [type-profile-data-model.md](./type-profile-data-model.md)
 
 ## 1. 목표
 

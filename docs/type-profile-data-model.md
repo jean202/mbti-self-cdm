@@ -4,10 +4,10 @@
 
 기준 문서:
 
-- [agent.md](/Users/admin/IdeaProjects/mbti-self-cdm/agent.md)
-- [mvp-screen-spec.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/mvp-screen-spec.md)
-- [db-schema.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/db-schema.md)
-- [api-contract.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/api-contract.md)
+- [product-direction.md](./product-direction.md)
+- [mvp-screen-spec.md](./mvp-screen-spec.md)
+- [db-schema.md](./db-schema.md)
+- [api-contract.md](./api-contract.md)
 
 ## 1. 목적
 
@@ -380,8 +380,8 @@ Home의 현재 궤적 비교 카드 추가 규칙:
 
 현재 `2026-03-v1` pack에는 16개 유형 JSON이 모두 포함되어 있다.
 
-- pack manifest: [manifest.json](/Users/admin/IdeaProjects/mbti-self-cdm/data/type-profiles/2026-03-v1/manifest.json)
-- example profiles: [INFJ.json](/Users/admin/IdeaProjects/mbti-self-cdm/data/type-profiles/2026-03-v1/INFJ.json), [INFP.json](/Users/admin/IdeaProjects/mbti-self-cdm/data/type-profiles/2026-03-v1/INFP.json)
+- pack manifest: [manifest.json](../data/type-profiles/2026-03-v1/manifest.json)
+- example profiles: [INFJ.json](../data/type-profiles/2026-03-v1/INFJ.json), [INFP.json](../data/type-profiles/2026-03-v1/INFP.json)
 
 이 pack은 다음을 검증하기 위한 첫 번째 전체 데이터 셋이다.
 

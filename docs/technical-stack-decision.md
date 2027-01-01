@@ -4,8 +4,8 @@
 
 기준 문서:
 
-- [agent.md](/Users/admin/IdeaProjects/mbti-self-cdm/agent.md)
-- [mvp-screen-spec.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/mvp-screen-spec.md)
+- [product-direction.md](./product-direction.md)
+- [mvp-screen-spec.md](./mvp-screen-spec.md)
 
 ## 1. 확정된 결정
 
@@ -63,7 +63,7 @@
 
 ## 2.3 Prisma를 쓰는 이유
 
-- 현재 [db-schema.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/db-schema.md) 수준의 논리 스키마를 실제 schema와 migration으로 옮기기 쉽다
+- 현재 [db-schema.md](./db-schema.md) 수준의 논리 스키마를 실제 schema와 migration으로 옮기기 쉽다
 - TypeScript에서 타입 안전한 query 작성이 가능하다
 - `users`, `mbti_profiles`, `tasks`, `calendar_events`처럼 관계형 엔티티가 많은 구조와 잘 맞는다
 
