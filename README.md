@@ -4,10 +4,10 @@ MBTI/인지기능 기반의 자기관리 및 시간관리 앱을 목표로 한 �
 
 ## 상태
 
-- 현재 상태: 진행 중
-- 방향: 문서화와 구조 정리를 먼저 진행한 뒤 구현을 확장
+- 현재 상태: 진행 중. Railway에 배포되어 있다.
 - 백엔드: Node.js + TypeScript + NestJS + Fastify
-- 클라이언트 계획: Flutter
+- 클라이언트: Flutter 앱 (별도 저장소)
+- 에이전트 작업 지침: `AGENTS.md`
 
 ## 이 저장소에서 바로 볼 수 있는 것
 
@@ -18,6 +18,7 @@ MBTI/인지기능 기반의 자기관리 및 시간관리 앱을 목표로 한 �
 
 ## 주요 문서
 
+- `docs/product-direction.md`
 - `docs/api-contract.md`
 - `docs/mvp-screen-spec.md`
 - `docs/technical-stack-decision.md`

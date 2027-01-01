@@ -4,9 +4,9 @@
 
 기준 문서:
 
-- [agent.md](/Users/admin/IdeaProjects/mbti-self-cdm/agent.md)
-- [mvp-screen-spec.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/mvp-screen-spec.md)
-- [technical-stack-decision.md](/Users/admin/IdeaProjects/mbti-self-cdm/docs/technical-stack-decision.md)
+- [product-direction.md](./product-direction.md)
+- [mvp-screen-spec.md](./mvp-screen-spec.md)
+- [technical-stack-decision.md](./technical-stack-decision.md)
 
 ## 1. 범위와 전제
 
